@@ -303,7 +303,10 @@ struct RootView: View {
             if keys.contains(where: { $0.hasPrefix("addon.") }) { Task { await addonStore.reloadFromDefaults() } }
             if keys.contains(where: { $0.hasPrefix("ui.") }) { theme.reload() }
         }
-        .task { downloads.configure(store: addonStore, pins: pinnedSources) }
+        .task {
+            downloads.configure(store: addonStore, pins: pinnedSources)
+            UpdateChecker.shared.start()   // looks for a newer release a few seconds after launch, then every six hours
+        }
         // No connection at launch: start on the Downloads page (no slide-in animation, so it is simply the first screen).
         .task {
             let online = await connectivity.ready()
@@ -330,6 +333,7 @@ struct RootView: View {
             PartySession.shared.reconnectNow()
             PairSync.shared.foreground()
             ArtworkRotation.shared.refresh()          // the only place the day's artwork can change
+            UpdateChecker.shared.foreground()         // checks again if six hours passed while the app was away
             MediaServerStore.shared.warm()
             Task { await refreshLibrary() }
         } else {
@@ -354,6 +358,8 @@ struct RootView: View {
         }
         // Inside the virtual window this reports its size; outside it reports the real window.
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0; updateWide() }
+        // The update card: bottom right in the wide layout, above the tab bar on iPhone.
+        .overlay(alignment: wide ? .bottomTrailing : .bottom) { UpdateNotice(wide: wide) }
     }
 
     /// The system tab bar: the user's four tabs (Settings -> Navigation bar) and the Search tab.
