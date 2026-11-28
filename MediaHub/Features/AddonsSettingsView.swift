@@ -23,7 +23,7 @@ struct AddonsSettingsView: View {
             } header: {
                 Text("Installed")
             } footer: {
-                Text("Add-ons are used from top to bottom. That sets the order of Home rows, search results and sources, so put the ones you prefer first. Switch an add-on off to skip it without removing it. Tap Edit to drag them into order; swipe left to remove one.\n\nThe gear opens an add-on's setup page in your browser. After changing settings there, copy the new add-on link it gives you, add it below, then remove the old one.")
+                Text("Add-ons are used from top to bottom. That sets the order of Home rows, search results and sources, so put the ones you prefer first. Switch an add-on off to skip it without removing it. Tap Edit to drag them into order; swipe left to remove one.\n\nAdd-ons that offer TV channels or sports show up on the Live page instead of Home.\n\nThe gear opens an add-on's setup page in your browser. After changing settings there, copy the new add-on link it gives you, add it below, then remove the old one.")
             }
 
             if !store.addons.isEmpty {

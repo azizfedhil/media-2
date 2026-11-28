@@ -182,6 +182,8 @@ struct ProfileSheet: View {
     @State private var showSimkl = false
     @State private var showPair = false
     @State private var showParty = false
+    @State private var showSettings = false
+    @State private var navConfig = NavConfig.shared
     @Environment(DownloadManager.self) private var downloads
     @State private var detent: PresentationDetent = .medium
 
@@ -208,6 +210,8 @@ struct ProfileSheet: View {
             ScrollView {
                 VStack(spacing: 28) {
                     if !managing { profileLink; simklLink; pairLink; partyLink; downloadsLink }
+                    // Settings is reachable from here when the user has taken it out of the tab bar.
+                    if !managing && !floating && !navConfig.contains(.settings) { settingsLink }
                     LazyVGrid(columns: columns, spacing: 22) {
                         ForEach(profiles.profiles) { tile($0) }
                         if profiles.canAdd { addTile }
@@ -231,8 +235,34 @@ struct ProfileSheet: View {
             .navigationDestination(isPresented: $showSimkl) { SimklLoginPage() }
             .navigationDestination(isPresented: $showPair) { PairSettingsView() }
             .navigationDestination(isPresented: $showParty) { PartyView() }
+            .navigationDestination(isPresented: $showSettings) {
+                SettingsForm()
+                    .navigationTitle("Settings")
+                    .navigationBarTitleDisplayMode(.inline)
+            }
         }
         .coversPages()
+    }
+
+    /// Opens Settings. Only shown while Settings isn't one of the tab bar's four tabs (Settings -> Navigation bar).
+    private var settingsLink: some View {
+        Button { detent = .large; showSettings = true } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "gearshape.fill").font(.title3.weight(.semibold))
+                    .foregroundStyle(theme.accent).frame(width: 44, height: 44)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Settings").font(.archivo(.headline))
+                    Text("Add-ons, appearance, navigation bar").font(.archivo(.caption)).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.footnote.weight(.bold)).foregroundStyle(.secondary)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity)
+            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        }
+        .buttonStyle(PressableStyle())
+        .accessibilityHint("Opens Settings")
     }
 
     private func close() {

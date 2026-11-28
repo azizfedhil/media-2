@@ -16,6 +16,7 @@ enum SettingsBackup {
         "player.pip", "player.pillPinned", "player.pillOrder",
         "skip.enabled", "skip.fallbackSeconds", "sub.lang", "audio.lang", "sub.style", "subs.online", "subs.baseURL", "library.collapsed",
         "profiles.list", "profiles.active", "pinned.sources", "artwork.pinned",
+        "ui.navTabs", "live.kind",
     ]
     /// Per-profile settings (each profile's hidden categories and rows): "content.prefs" plus ".<profile id>" variants.
     /// Always included, unlike the data below, because they are settings.

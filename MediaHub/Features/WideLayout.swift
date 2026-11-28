@@ -345,12 +345,11 @@ extension EnvironmentValues {
 
 // MARK: - Tabs
 
-enum AppTab: Hashable, CaseIterable, Identifiable {
-    case search, home, explore, settings, library
+/// Every destination the app has. Which of them sit in the tab bar (and in what order) is the user's choice: see
+/// `NavConfig`. The raw value is what that choice is stored as.
+enum AppTab: String, Hashable, CaseIterable, Identifiable {
+    case search, home, explore, settings, library, live, downloads
     var id: Self { self }
-
-    /// Sidebar order.
-    static let sidebarOrder: [AppTab] = [.search, .home, .explore, .settings, .library]
 
     var title: String {
         switch self {
@@ -359,6 +358,8 @@ enum AppTab: Hashable, CaseIterable, Identifiable {
         case .explore: "Explore"
         case .settings: "Settings"
         case .library: "Library"
+        case .live: "Live"
+        case .downloads: "Downloads"
         }
     }
     var symbol: String {
@@ -368,8 +369,12 @@ enum AppTab: Hashable, CaseIterable, Identifiable {
         case .explore: "safari"
         case .settings: "gearshape.fill"
         case .library: "books.vertical.fill"
+        case .live: "tv.fill"
+        case .downloads: "arrow.down.circle.fill"
         }
     }
+    /// The phone tab bar has always drawn Explore with the filled compass.
+    var tabSymbol: String { self == .explore ? "safari.fill" : symbol }
 }
 
 /// An add-on catalogue listed under "Catalogues" in the sidebar, or one of the local history pages.
@@ -414,7 +419,7 @@ struct CatalogueRef: Identifiable {
 
 // MARK: - Sidebar shell
 
-/// iPad (and opt-in iPhone landscape) container: profile + clock, the five destinations and the add-on catalogues
+/// iPad (and opt-in iPhone landscape) container: profile + clock, the destinations (Search and the user's four tabs) and the add-on catalogues
 /// down the left; the selected page on the right. Pages that were opened stay alive while hidden, so each keeps
 /// its own navigation stack and scroll position, like the tabs do.
 struct SidebarShell: View {
@@ -427,6 +432,7 @@ struct SidebarShell: View {
     @Environment(AddonStore.self) private var store
     @Environment(ContentPrefs.self) private var contentPrefs
     @Environment(ShellNav.self) private var shellNav
+    @State private var navConfig = NavConfig.shared
     @AppStorage("ui.sidebarStyle") private var storedStyle: String = "liquid"
     @State private var visited: Set<AppTab> = [.home]
     @State private var catalogueID: String?
@@ -601,13 +607,7 @@ struct SidebarShell: View {
     }
 
     @ViewBuilder private func page(_ t: AppTab) -> some View {
-        switch t {
-        case .home: HomeView()
-        case .explore: ExploreView()
-        case .library: LibraryView()
-        case .settings: SettingsView()
-        case .search: SearchView()
-        }
+        TabPage(tab: t)
     }
 
     // MARK: Sidebar
@@ -638,7 +638,7 @@ struct SidebarShell: View {
     private var sidebarContent: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-            VStack(spacing: 6) { ForEach(AppTab.sidebarOrder) { navRow($0) } }
+            VStack(spacing: 6) { ForEach(navConfig.sidebarOrder) { navRow($0) } }
             if compact {
                 Spacer(minLength: 0)
             } else {

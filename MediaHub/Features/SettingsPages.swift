@@ -286,6 +286,7 @@ struct BackupSettingsView: View {
             let n = try SettingsBackup.restore(data)
             theme.reload(); profiles.reload(); history.reload(); library.reload(); watchLog.reload(); pins.reload(); sidebarPins.reload(); libraryPrefs.reload()
             contentPrefs.reload()
+            NavConfig.shared.reload()
             Task { await store.reloadFromDefaults() }
             backupNote = "Imported \(n) settings."
         } catch {

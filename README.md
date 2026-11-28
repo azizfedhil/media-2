@@ -108,6 +108,16 @@ For torrent sources, Pear. has its own engine: a Rust core built on [librqbit](h
 
 > Torrent streams connect directly to other peers, so they can see your IP address. Use a VPN. Nothing runs until you play a P2P stream.
 
+### Live TV and sports
+
+The **Live** page lists live channels and matches from your Stremio add-ons. Any installed add-on that declares a `tv` catalogue (or an `events` / `sports` one) shows up there instead of on Home, with a **TV | Sports** switch, chips for each catalogue and its categories, search, and paging for long channel lists. A TV catalogue that offers a "Sports" category also appears under Sports.
+
+Tap a channel or match to see the streams your add-ons have for it, then play it in the same native player. Live viewing is never written to history, Continue Watching, your library, Simkl or presence, and there are no resume points, intro lookups or subtitle searches for it. Pear. ships no channels of its own: with no live add-on installed the page says so and links to Add-ons.
+
+### Customisable navigation bar
+
+Settings -> Navigation bar picks which four destinations sit in the tab bar and in what order, from Home, Explore, Library, Live, Downloads and Settings. Search stays on the right. Changes apply with Save, the sidebar on iPad follows the same order, and the choice is kept per device (it is included in a settings backup). If Settings isn't one of the four, it is in the profile sheet.
+
 ### Profiles
 
 Up to eight profiles, each with its own watch history, local library, content filters and statistics. Give a profile a colour and icon, or let it use your Simkl name and picture.

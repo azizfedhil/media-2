@@ -19,7 +19,7 @@ final class SearchModel {
         isSearching = true
 
         var jobs: [(Addon, AddonManifest.CatalogDef)] = []
-        for a in addons { for c in a.manifest.catalogs ?? [] where c.isSearchable { jobs.append((a, c)) } }
+        for a in addons { for c in a.manifest.catalogs ?? [] where c.isSearchable && !c.isLive { jobs.append((a, c)) } }
         jobs = Array(jobs.prefix(6))
         // TMDB doesn't wait for the add-ons: it starts now and the two finish in parallel.
         async let tmdbResults = TMDBClient.shared.search(q)

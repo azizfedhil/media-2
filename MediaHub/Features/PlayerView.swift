@@ -22,6 +22,9 @@ struct PlayRequest: Identifiable {
     var sourceSignature: String? = nil
     /// Set for torrent sources: the real URL is resolved by P2PManager when playback starts.
     var p2p: P2PSource? = nil
+    /// A live channel or match from the Live page. It has no length to resume, no episode to continue with and nothing
+    /// to mark as watched, so history, Simkl, presence, intro skipping and subtitle lookups all stay out of it.
+    var isLive: Bool = false
 }
 
 /// Playback position lives in its own object: only views that read it (seek bar, skip button) redraw on the
@@ -365,7 +368,7 @@ final class PlayerModel {
     /// Looks up OpenSubtitles for this request. With `auto`, and a default language that the file itself doesn't
     /// have, the best online match is added and switched on.
     func loadOnlineSubtitles(for r: PlayRequest, auto: Bool) async {
-        guard OpenSubtitlesClient.shared.enabled, onlineFor != r.id else { return }
+        guard !r.isLive, OpenSubtitlesClient.shared.enabled, onlineFor != r.id else { return }
         onlineFor = r.id; onlineSubs = []; loadingOnline = true
         let list = await OpenSubtitlesClient.shared.search(imdb: r.imdb, season: r.season, episode: r.episode)
         guard !Task.isCancelled, onlineFor == r.id else { return }
@@ -768,7 +771,7 @@ struct PlayerScreen: View {
             }
         }
         .onChange(of: model.isPlaying) { _, playing in
-            if playing && !scrobbled { scrobbled = true; if libraryPrefs.usesSimkl(simkl) { simkl.scrobble("start", current, progress: 0) } }
+            if playing && !scrobbled { scrobbled = true; if libraryPrefs.usesSimkl(simkl), !current.isLive { simkl.scrobble("start", current, progress: 0) } }
             if playing && launching { withAnimation(.easeOut(duration: 0.25)) { launching = false } }
             if playing { scheduleHide() } else { hideTask?.cancel() }
             // The engine's native layer exists once a session is playing, and may be a new one after a reload or episode switch.
@@ -1328,6 +1331,7 @@ struct PlayerScreen: View {
     private func loadAux() async {
         nextEp = nil; segments = []; segmentsLoaded = false
         let req = current
+        guard !req.isLive else { return }         // a live channel has no intro, recap or next episode
         guard !req.imdb.isEmpty else { return }   // the guest's placeholder, before the room's title arrives
         async let found = IntroClient.shared.segments(item: req.item, imdb: req.imdb, season: req.season, episode: req.episode)
         if let provider, req.season != nil { nextEp = await provider.next(req) }
@@ -1531,7 +1535,7 @@ struct PlayerScreen: View {
 
     /// IMDb, Rotten Tomatoes, Metacritic... for a title. Empty without an MDBList key.
     private func mdbRatings(for req: PlayRequest) async -> [MDBListClient.Rating] {
-        guard MDBListClient.shared.hasKey, !req.imdb.isEmpty else { return [] }
+        guard MDBListClient.shared.hasKey, !req.imdb.isEmpty, !req.isLive else { return [] }
         return await MDBListClient.shared.ratings(imdb: req.imdb, type: req.item.type)
     }
 
@@ -1540,6 +1544,7 @@ struct PlayerScreen: View {
         let req = current, item = current.item
         var out = basicInfo()
         info = out
+        if req.isLive { return }                  // channels and matches have no TMDB entry to look up
 
         if let s = req.season, let e = req.episode {
             // Episode: its own still, synopsis, air date, runtime and TMDB rating.
@@ -1741,12 +1746,12 @@ struct PlayerScreen: View {
     private func selectSource(_ addon: Addon, _ s: StreamItem) {
         guard let t = s.playTarget else { return }
         if addon.id == current.sourceAddonID && s.signature == current.sourceSignature { closeSources(); return }
-        let resume = model.playhead.position
+        let resume = current.isLive ? 0 : model.playhead.position   // a live stream has no position to carry over
         save()
         let next = PlayRequest(url: t.url, headers: s.requestHeaders, item: current.item, key: current.key, imdb: current.imdb,
                                season: current.season, episode: current.episode, episodeTitle: current.episodeTitle,
                                logo: current.logo, thumb: current.thumb,
-                               sourceAddonID: addon.id, sourceSignature: s.signature, p2p: t.p2p)
+                               sourceAddonID: addon.id, sourceSignature: s.signature, p2p: t.p2p, isLive: current.isLive)
         presenceFloor = nil               // the old playhead must not be announced under the new stream
         current = next
         hostAdapter?.loadSource(from: next, resumeAt: resume)
@@ -2049,6 +2054,7 @@ struct PlayerScreen: View {
     }
 
     private func resumePoint(for r: PlayRequest) -> Double? {
+        if r.isLive { return nil }
         // Another device is playing this very episode: start where it is now. Its saved position can lag by up to a minute.
         if let live = PresenceService.shared.livePosition(titleID: r.item.id, season: r.season, episode: r.episode), live > 30 {
             return live
@@ -2297,7 +2303,7 @@ struct PlayerScreen: View {
     /// Tells the account what this device is playing ("currently watching"). Not for a watch-party guest, who follows a room.
     /// Nothing goes out before the start is known and reached, or while the length is unknown.
     private func sendPresence(paused: Bool) {
-        guard !partyGuest, !closing, let floor = presenceFloor else { return }
+        guard !partyGuest, !current.isLive, !closing, let floor = presenceFloor else { return }
         let p = model.playhead.position, d = model.playhead.duration
         guard d > 0, p > 0 else { return }
         if floor > 0 {
@@ -2317,6 +2323,7 @@ struct PlayerScreen: View {
 
     /// `isFinal: false` is the periodic save during playback (storage only, no UI churn behind the player).
     private func save(isFinal: Bool = true) {
+        guard !current.isLive else { return }     // live TV never lands in Continue Watching
         let p = model.playhead.position, d = model.playhead.duration
         guard d > 0, p > 0 else { return }
         if isFinal {
@@ -2341,7 +2348,7 @@ struct PlayerScreen: View {
         // Leaving the episode (a close or a switch): the other devices stop showing it as playing.
         PresenceService.shared.stop()
         let d = model.playhead.duration
-        if d > 0, libraryPrefs.usesSimkl(simkl) { simkl.scrobble("stop", current, progress: model.playhead.position / d * 100) }
+        if d > 0, !current.isLive, libraryPrefs.usesSimkl(simkl) { simkl.scrobble("stop", current, progress: model.playhead.position / d * 100) }
     }
 
     /// X button. Dismisses first so it always responds instantly, then tears the engine down a moment later.

@@ -167,20 +167,20 @@ struct MediaHubApp: App {
 struct GoCommands: Commands {
     let shellNav: ShellNav
 
+    @MainActor private func goButton(_ index: Int, _ key: KeyEquivalent) -> some View {
+        let tab = NavConfig.shared.slot(index)
+        return Button(tab.title) { AppCommands.shared.tabRequest = tab }
+            .keyboardShortcut(key, modifiers: .command)
+            .disabled(LayoutState.shared.playerOpen)
+    }
+
     var body: some Commands {
         CommandMenu("Go") {
-            Button("Home") { AppCommands.shared.tabRequest = .home }
-                .keyboardShortcut("1", modifiers: .command)
-                .disabled(LayoutState.shared.playerOpen)
-            Button("Explore") { AppCommands.shared.tabRequest = .explore }
-                .keyboardShortcut("2", modifiers: .command)
-                .disabled(LayoutState.shared.playerOpen)
-            Button("Library") { AppCommands.shared.tabRequest = .library }
-                .keyboardShortcut("3", modifiers: .command)
-                .disabled(LayoutState.shared.playerOpen)
-            Button("Settings") { AppCommands.shared.tabRequest = .settings }
-                .keyboardShortcut("4", modifiers: .command)
-                .disabled(LayoutState.shared.playerOpen)
+            // ⌘1 to ⌘4 follow the user's tab bar (Settings -> Navigation bar).
+            goButton(0, "1")
+            goButton(1, "2")
+            goButton(2, "3")
+            goButton(3, "4")
             Button("Search") {
                 AppCommands.shared.tabRequest = .search
                 AppCommands.shared.pendingSearchFocus = true
@@ -230,7 +230,9 @@ struct RootView: View {
     @AppStorage(WideLayout.simulateKey) private var ipadMode = false
     @State private var layoutState = LayoutState.shared
     @State private var commands = AppCommands.shared
-    @State private var tab: AppTab = .home
+    @State private var navConfig = NavConfig.shared
+    /// Starts on the first of the user's four tabs (Home unless they changed the bar).
+    @State private var tab: AppTab = NavConfig.shared.slot(0)
     @State private var wide = WideLayout.isPad
     /// Window size, seeded from the screen so the very first frame already picks the right sidebar width.
     /// In iPad mode this is the virtual window's size, not the phone's.
@@ -347,31 +349,46 @@ struct RootView: View {
             if wide {
                 SidebarShell(tab: $tab, totalWidth: size.width)
             } else {
-                TabView(selection: $tab) {
-                    Tab("Home", systemImage: "house.fill", value: AppTab.home) { HomeView() }
-                    Tab("Explore", systemImage: "safari.fill", value: AppTab.explore) { ExploreView() }
-                    Tab("Library", systemImage: "books.vertical.fill", value: AppTab.library) { LibraryView() }
-                    Tab("Settings", systemImage: "gearshape.fill", value: AppTab.settings) { SettingsView() }
-                    Tab(value: AppTab.search, role: .search) { SearchView() }
-                }
-                .tabBarMinimizeBehavior(.onScrollDown)
-                .onAppear {
-                    shellNav.current = tab
-                    shellNav.catalogueActive = false
-                }
-                .onChange(of: tab) { _, t in
-                    shellNav.current = t
-                    shellNav.catalogueActive = false
-                }
-                .onChange(of: commands.tabRequest) { _, requested in
-                    guard let requested else { return }
-                    tab = requested
-                    commands.tabRequest = nil
-                }
+                phoneTabs
             }
         }
         // Inside the virtual window this reports its size; outside it reports the real window.
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0; updateWide() }
+    }
+
+    /// The system tab bar: the user's four tabs (Settings -> Navigation bar) and the Search tab.
+    @ViewBuilder private var phoneTabs: some View {
+        let s: [AppTab] = navConfig.slots
+        TabView(selection: $tab) {
+            Tab(value: s[0]) { TabPage(tab: s[0]) } label: { Label(s[0].title, systemImage: s[0].tabSymbol) }
+            Tab(value: s[1]) { TabPage(tab: s[1]) } label: { Label(s[1].title, systemImage: s[1].tabSymbol) }
+            Tab(value: s[2]) { TabPage(tab: s[2]) } label: { Label(s[2].title, systemImage: s[2].tabSymbol) }
+            Tab(value: s[3]) { TabPage(tab: s[3]) } label: { Label(s[3].title, systemImage: s[3].tabSymbol) }
+            Tab(value: AppTab.search, role: .search) { SearchView() }
+        }
+        .tabBarMinimizeBehavior(.onScrollDown)
+        .onAppear {
+            keepTabInBar()
+            shellNav.current = tab
+            shellNav.catalogueActive = false
+        }
+        .onChange(of: tab) { _, t in
+            shellNav.current = t
+            shellNav.catalogueActive = false
+        }
+        .onChange(of: navConfig.slots) { _, _ in keepTabInBar() }
+        .onChange(of: commands.tabRequest) { _, requested in
+            guard let requested else { return }
+            if requested == .search || navConfig.contains(requested) { tab = requested }
+            commands.tabRequest = nil
+        }
+    }
+
+    /// The tab bar can only select what is in it. When the selected page isn't one of the four any more (the bar was
+    /// changed, or the sidebar layout was showing a page the bar doesn't have), the first tab takes over.
+    private func keepTabInBar() {
+        guard tab != .search, !navConfig.contains(tab) else { return }
+        tab = navConfig.slot(0)
     }
 
     /// Re-evaluates which layout to use. Held still while the player is open (it forces landscape).
