@@ -797,7 +797,7 @@ struct ContinueRow: View {
                 LazyHStack(spacing: 14) {
                     ForEach(cards) { card in
                         switch card {
-                        case .playing(let p): LiveCard(live: p)
+                        case .playing(let p): PresenceCard(live: p)
                         case .resume(let e): ContinueCard(entry: e)
                         case .next(let n): UpNextCard(entry: n)
                         }
@@ -912,7 +912,7 @@ struct PresencePolling: ViewModifier {
 
 /// Like a Continue Watching card, for a title another device is playing now: a green badge names the device, and the position
 /// moves on while it plays. Opens the title at that episode; the player then starts at the live position.
-struct LiveCard: View {
+struct PresenceCard: View {
     let live: LivePresence
     @Environment(ThemeStore.self) private var theme
     @Environment(\.wideLayout) private var wideLayout
