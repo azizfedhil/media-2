@@ -25,6 +25,17 @@ struct PairSettingsView: View {
 
     var body: some View {
         Form {
+            Section {
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    VStack(alignment: .leading, spacing: 6) {
+                        ExperimentalBadge()
+                        Text("Pear.pair is experimental. Sync can be incomplete or change between versions, so keep a copy of anything you can't lose with Settings, Backup.")
+                            .font(.archivo(.footnote))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
             if sync.isSignedIn {
                 signedInSections
             } else {

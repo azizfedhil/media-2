@@ -318,7 +318,10 @@ struct ProfileSheet: View {
                 Image(systemName: "link").font(.title3.weight(.semibold))
                     .foregroundStyle(theme.accent).frame(width: 44, height: 44)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Pear.pair").font(.archivo(.headline))
+                    HStack(spacing: 8) {
+                        Text("Pear.pair").font(.archivo(.headline))
+                        ExperimentalBadge()
+                    }
                     Text(PairSync.shared.isSignedIn ? "Signed in on this device" : "Sync across devices")
                         .font(.archivo(.caption)).foregroundStyle(PairSync.shared.isSignedIn ? Color.green : Color.secondary)
                 }

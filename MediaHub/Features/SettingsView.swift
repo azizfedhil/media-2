@@ -64,11 +64,16 @@ struct SettingsForm: View {
         Form {
             Section {
                 NavigationLink { PairSettingsView() } label: {
-                    row("Pear.pair", "arrow.triangle.2.circlepath", PairSync.shared.isSignedIn ? "On" : "Off")
+                    HStack(spacing: 8) {
+                        Label("Pear.pair", systemImage: "arrow.triangle.2.circlepath")
+                        ExperimentalBadge()
+                        Spacer()
+                        Text(PairSync.shared.isSignedIn ? "On" : "Off").font(.archivo(.footnote)).foregroundStyle(.secondary)
+                    }
                 }
                 NavigationLink { PartyView() } label: { row("Watch party", "person.2") }
             } header: { Text("Sync & sharing") } footer: {
-                Text("Pear.pair keeps your profiles, history and library in step across devices. Watch party plays the same title together, each person with their own add-ons.")
+                Text("Pear.pair (experimental) keeps your profiles, history and library in step across devices. Watch party plays the same title together, each person with their own add-ons.")
             }
 
             Section {

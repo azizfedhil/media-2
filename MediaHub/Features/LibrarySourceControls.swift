@@ -21,8 +21,8 @@ struct LibrarySourceControls: View {
         if source == .pair {
             // Kept in step across this account's devices over Pear.pair. Simkl is only imported from, one way.
             Text(PairSync.shared.isSignedIn
-                 ? "Your library is kept in step with your other devices over Pear.pair."
-                 : "Sign in to Pear.pair to keep this library in step with your other devices.")
+                 ? "Your library is kept in step with your other devices over Pear.pair (experimental)."
+                 : "Sign in to Pear.pair (experimental) to keep this library in step with your other devices.")
                 .font(.archivo(.footnote)).foregroundStyle(.secondary)
 
             if connected {
