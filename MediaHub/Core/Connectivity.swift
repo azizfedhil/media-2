@@ -33,7 +33,13 @@ final class Connectivity {
     private(set) var isOnline: Bool?
     /// Which network the device is on right now (see `NetworkIdentity`). Observable, so views that depend on
     /// per-network settings refresh when the user moves between Wi-Fi, a hotspot and cellular.
+    /// This is what settings are saved under: the detected network after the user's links and choice (see
+    /// `NetworkLinks`). `detected` is the network as recognised, before any of that.
     private(set) var network = NetworkIdentity.unknown
+    private(set) var detected = NetworkIdentity.unknown
+    /// Bumped for each path update, so a slow lookup that finishes late cannot overwrite a newer answer.
+    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var macRetry: Task<Void, Never>?
     @ObservationIgnored private let monitor = NWPathMonitor()
     @ObservationIgnored private let queue = DispatchQueue(label: "connectivity", qos: .utility)
 
@@ -50,13 +56,68 @@ final class Connectivity {
         monitor.start(queue: queue)
     }
 
-    /// Resolves the Wi-Fi name when the system allows it, then publishes the identity. The name needs the Wi-Fi
-    /// Information entitlement and location access, which unsigned / sideloaded builds don't have; without them
-    /// the identity falls back to the router's address, so per-network settings still tell networks apart.
+    /// Works out which network this is. The Wi-Fi name needs the Wi-Fi Information entitlement and location access,
+    /// which sideloaded builds don't have. Without it the router's hardware address is read from the ARP table
+    /// (see `GatewayMAC`), and failing that the router's IP address is used. The ARP entry can take a moment to
+    /// exist right after joining a network, so the lookup is retried a few times in the background.
     private func updateNetwork(_ fingerprint: NetworkIdentity.Fingerprint) async {
+        generation += 1
+        let mine: Int = generation
+        macRetry?.cancel()
+        if fingerprint.kind == .other || fingerprint.kind == .cellular {
+            // Leaving a network ends a choice made for it.
+            NetworkLinks.clearManualChoice()
+        }
         let hasWiFi = fingerprint.kind == .wifi || fingerprint.kind == .hotspot
         let ssid = hasWiFi ? await NetworkIdentity.currentSSID() : nil
-        let next = NetworkIdentity.make(fingerprint, ssid: ssid)
+        guard mine == generation else { return }
+        var mac: String? = nil
+        if ssid == nil, fingerprint.canReadRouterMAC, let g = fingerprint.gateway {
+            mac = await NetworkIdentity.routerMAC(gateway: g)
+            guard mine == generation else { return }
+        }
+        publish(fingerprint, ssid: ssid, mac: mac)
+        if ssid == nil, mac == nil, fingerprint.canReadRouterMAC {
+            retryMAC(fingerprint, generation: mine)
+        }
+    }
+
+    private func retryMAC(_ fingerprint: NetworkIdentity.Fingerprint, generation mine: Int) {
+        guard let g = fingerprint.gateway else { return }
+        macRetry = Task { @MainActor [weak self] in
+            let delays: [Int] = [1000, 2500, 5000, 10000]
+            for ms in delays {
+                try? await Task.sleep(for: .milliseconds(ms))
+                guard !Task.isCancelled, let self, self.generation == mine else { return }
+                if let mac = await NetworkIdentity.routerMAC(gateway: g) {
+                    guard !Task.isCancelled, self.generation == mine else { return }
+                    self.publish(fingerprint, ssid: nil, mac: mac)
+                    return
+                }
+            }
+        }
+    }
+
+    private func publish(_ fingerprint: NetworkIdentity.Fingerprint, ssid: String?, mac: String?) {
+        let raw: NetworkIdentity = NetworkIdentity.make(fingerprint, ssid: ssid, mac: mac)
+        // A choice made for one connection does not follow the phone to another.
+        if let c = NetworkLinks.manualChoice(), c.raw != raw.key {
+            if raw.method == .routerMAC, let g = fingerprint.gateway, c.raw == "wifi:\(g)" || c.raw == "wired:\(g)" {
+                // Same connection, now recognised by its router's address instead of its IP.
+                NetworkLinks.setManualChoice(raw: raw.key, target: c.target)
+            } else {
+                NetworkLinks.clearManualChoice()
+            }
+        }
+        NetworkLinks.adoptLegacySettings(for: raw, gateway: fingerprint.gateway)
+        if raw != detected { detected = raw }
+        let next: NetworkIdentity = NetworkLinks.resolve(raw)
+        if next != network { network = next }
+    }
+
+    /// Applies the user's links and choice again, after Settings changed them.
+    func refreshNetwork() {
+        let next: NetworkIdentity = NetworkLinks.resolve(detected)
         if next != network { network = next }
     }
 

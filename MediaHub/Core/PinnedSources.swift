@@ -80,6 +80,19 @@ final class PinnedSources {
         saveNetwork()
     }
 
+    /// Moves the pins saved for one network to another. Where both have a pin for a show, the destination's stays.
+    func moveNetworkPins(from a: String, to b: String) {
+        guard a != b else { return }
+        let source: [String: Pin] = networkPins[a] ?? [:]
+        if !source.isEmpty {
+            var dest: [String: Pin] = networkPins[b] ?? [:]
+            for (show, pin) in source where dest[show] == nil { dest[show] = pin }
+            networkPins[b] = dest
+        }
+        networkPins[a] = nil
+        saveNetwork()
+    }
+
     func clearAllNetworkPins() {
         networkPins = [:]
         saveNetwork()

@@ -159,6 +159,16 @@ enum QualityPrefs {
         decode(raw).filter { $0.key != everywhere && !$0.value.isEmpty }.map { $0.key }.sorted()
     }
 
+    /// Moves the filter saved for one network to another. The destination's own filter wins when it has one.
+    static func moving(_ raw: String, from: String, to: String) -> String {
+        guard from != to else { return raw }
+        var d = decode(raw)
+        if let moved = d[from], !moved.isEmpty, (d[to] ?? "").isEmpty { d[to] = moved }
+        d[from] = nil
+        guard let data = try? JSONEncoder().encode(d), let out = String(data: data, encoding: .utf8) else { return raw }
+        return out
+    }
+
     static func clearing(_ raw: String, networkKey: String) -> String {
         var d = decode(raw)
         d[networkKey] = nil
