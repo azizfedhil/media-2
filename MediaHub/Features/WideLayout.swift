@@ -229,6 +229,28 @@ extension EnvironmentValues {
     }
 }
 
+/// Timing for the sidebar fold. The final layout is applied at once; only transforms use these.
+enum FoldMotion {
+    /// Springy start, so there is no ease-in lag.
+    static let animation: Animation = .smooth(duration: 0.3)
+    static let iconSwap: Animation = .easeOut(duration: 0.12)
+}
+
+private struct SidebarSlideKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
+private struct SidebarUnfoldedInsetKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
+extension EnvironmentValues {
+    /// Points the sidebar's drawn edge is ahead of the layout edge while a fold animates. 0 at rest.
+    var sidebarSlide: CGFloat {
+        get { self[SidebarSlideKey.self] }
+        set { self[SidebarSlideKey.self] = newValue }
+    }
+    /// The sidebar's inset when open. Poster-panel content is always laid out with this, so it never reflows.
+    var sidebarUnfoldedInset: CGFloat {
+        get { self[SidebarUnfoldedInsetKey.self] }
+        set { self[SidebarUnfoldedInsetKey.self] = newValue }
+    }
+}
+
 private struct SidebarBleedsKey: EnvironmentKey { static let defaultValue = false }
 extension EnvironmentValues {
     /// True when pages may extend under the sidebar instead of starting beside it.
@@ -305,12 +327,12 @@ final class FeedCollapse {
     private(set) var folded = false
 
     /// Where a scroll bucket stands as a fraction of a full fold (see `bucket`).
-    nonisolated static let bucketFractions: [CGFloat] = [0, 0.05, 0.2, 1]
+    nonisolated static let bucketFractions: [CGFloat] = [0, 0.02, 0.1, 1]
 
     /// A scroll position as 0...1 of a full fold, reduced to four buckets. A scroll view's change callback only
     /// fires when this value changes, so it runs a few times per scroll instead of once per frame.
     nonisolated static func bucket(_ fraction: CGFloat) -> Int {
-        fraction <= 0 ? 0 : (fraction < 0.08 ? 1 : (fraction < 0.35 ? 2 : 3))
+        fraction <= 0 ? 0 : (fraction < 0.05 ? 1 : (fraction < 0.16 ? 2 : 3))
     }
 
     func setVertical(bucket b: Int) {
@@ -443,6 +465,11 @@ struct SidebarShell: View {
     @State private var catalogueFold = FeedCollapse()
     @State private var commands = AppCommands.shared
     @State private var sourcePicker = SourcePickerHost.shared
+    /// The fold as drawn: it lags `fold` and animates, while layout jumps to the target at once.
+    @State private var visualFold: CGFloat = 0
+    /// True once the sidebar content should draw as icons only (after a fold settles, at once on unfold).
+    @State private var iconsOnly = false
+    @State private var iconsTask: Task<Void, Never>?
 
     private var baseWidth: CGFloat { totalWidth >= 1000 ? 250 : (totalWidth >= 780 ? 212 : 76) }
     /// The fold of the page on screen: the open catalogue's, else the selected tab's.
@@ -451,10 +478,7 @@ struct SidebarShell: View {
         if let active = shellNav.activeFold { return active.folded ? 1 : 0 }
         return (visibleFold?.folded ?? false) ? 1 : 0
     }
-    private var compact: Bool {
-        let width: CGFloat = baseWidth + (76 - baseWidth) * fold
-        return fold > 0.45 || width < 100
-    }
+    private var compact: Bool { baseWidth <= 76 || iconsOnly }
 
     private var effectiveSidebarStyle: SidebarStyle {
         if PowerMode.shared.lowPower || PowerMode.shared.saving { return .flat }
@@ -470,14 +494,19 @@ struct SidebarShell: View {
 
     var body: some View {
         let fold: CGFloat = self.fold
+        // Layout width: pages use this at once. The drawn width follows it, animated.
         let width: CGFloat = baseWidth + (76 - baseWidth) * fold
+        let drawnWidth: CGFloat = baseWidth + (76 - baseWidth) * visualFold
+        let slide: CGFloat = drawnWidth - width
         let inset: CGFloat = bleeds ? width : 0
+        let unfoldedInset: CGFloat = bleeds ? baseWidth : 0
         ZStack(alignment: .leading) {
-            pages(width: width)
+            pages(width: width, slide: slide)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .environment(\.sidebarBleeds, bleeds)
                 .environment(\.sidebarInset, inset)
-            sidebar(width: width)
+                .environment(\.sidebarUnfoldedInset, unfoldedInset)
+            sidebar(width: drawnWidth)
             if let overlay = sourcePicker.content, sourcePicker.isPresented {
                 overlay
                     .ignoresSafeArea()
@@ -486,14 +515,31 @@ struct SidebarShell: View {
                     .zIndex(100)
             }
             if showProfile {
-                profileOverlay(width: width)
+                profileOverlay(width: drawnWidth)
                     .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topLeading)))
                     .zIndex(200)
             }
         }
         .background(Color(.systemBackground).ignoresSafeArea())
         .environment(\.wideLayout, true)
-        .animation(.easeInOut(duration: 0.22), value: fold)
+        .onChange(of: fold, initial: true) { old, new in
+            iconsTask?.cancel()
+            if old == new {
+                // First call: no animation.
+                visualFold = new
+                iconsOnly = new > 0.5
+            } else if new > 0.5 {
+                withAnimation(FoldMotion.animation) { visualFold = new }
+                iconsTask = Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(200))
+                    guard !Task.isCancelled else { return }
+                    iconsOnly = true
+                }
+            } else {
+                iconsOnly = false
+                withAnimation(FoldMotion.animation) { visualFold = new }
+            }
+        }
         .onContinuousHover { phase in
             if case .active = phase, !InputState.shared.pointerActive {
                 InputState.shared.pointerActive = true
@@ -570,21 +616,37 @@ struct SidebarShell: View {
     }
 
     @ViewBuilder
-    private func stack<V: View>(_ key: String, width: CGFloat, home: Bool = false, @ViewBuilder _ content: () -> V) -> some View {
+    private func stack<V: View>(_ key: String, width: CGFloat, slide: CGFloat, home: Bool = false, @ViewBuilder _ content: () -> V) -> some View {
         let b: Bool = stackBleeds(key, home: home)
+        // One code path for both cases: a branch here would change the page's identity and drop its state.
+        // A page beside the sidebar is shifted as a whole; a bleeding page shifts its own parts (see CollapsingSplit).
+        let pageSlide: CGFloat = b ? 0 : slide
+        let bleedSlide: CGFloat = b ? slide : 0
         content()
             .padding(.leading, b ? 0 : width)
+            .offset(x: pageSlide)
             .safeAreaPadding(.leading, b ? width : 0)
             .environment(\.sidebarBleeds, b)
             .environment(\.sidebarInset, b ? width : 0)
+            .environment(\.sidebarSlide, bleedSlide)
             .environment(\.shellStackKey, key)
     }
 
-    private func pages(width: CGFloat) -> some View {
+    /// A page that is on screen follows the live width. A hidden tab keeps the width of its own fold, so it never
+    /// re-lays out while another page folds.
+    private func pageWidth(_ t: AppTab, live: CGFloat) -> CGFloat {
+        if shown(t) { return live }
+        let own: CGFloat = (tabFolds[t]?.folded ?? false) ? 1 : 0
+        return baseWidth + (76 - baseWidth) * own
+    }
+
+    private func pages(width: CGFloat, slide: CGFloat) -> some View {
         ZStack {
             ForEach(AppTab.allCases) { t in
                 if visited.contains(t) || tab == t {
-                    stack("tab-\(t)", width: width, home: t == .home) { page(t) }
+                    let tabWidth: CGFloat = pageWidth(t, live: width)
+                    let tabSlide: CGFloat = shown(t) ? slide : 0
+                    stack("tab-\(t)", width: tabWidth, slide: tabSlide, home: t == .home) { page(t) }
                         .environment(\.pageActive, shown(t))
                         .environment(\.feedCollapse, tabFolds[t])
                         .opacity(shown(t) ? 1 : 0)
@@ -594,11 +656,11 @@ struct SidebarShell: View {
             }
             if let id = catalogueID {
                 if let ref = catalogues.first(where: { $0.id == id }) {
-                    stack("catalogue", width: width) { CataloguePage(ref: ref).id(ref.id) }
+                    stack("catalogue", width: width, slide: slide) { CataloguePage(ref: ref).id(ref.id) }
                         .environment(\.feedCollapse, catalogueFold)
                 } else if id.hasPrefix("local:") {
                     let ref = CatalogueRef(localID: id)
-                    stack("catalogue", width: width) { CataloguePage(ref: ref).id(ref.id) }
+                    stack("catalogue", width: width, slide: slide) { CataloguePage(ref: ref).id(ref.id) }
                         .environment(\.feedCollapse, catalogueFold)
                 }
             }
@@ -659,7 +721,15 @@ struct SidebarShell: View {
     private func sidebar(width: CGFloat) -> some View {
         switch effectiveSidebarStyle {
         case .liquid:
+            // The content is laid out at a fixed width and clipped by an animated window, so it is never squeezed.
+            // 12 is the 8 leading and 4 trailing outer margins.
+            let inner: CGFloat = max((iconsOnly ? width : baseWidth) - 12, 0)
+            let window: CGFloat = max(width - 12, 0)
             sidebarContent
+                .frame(width: inner, alignment: .leading)
+                .animation(FoldMotion.iconSwap, value: iconsOnly)
+                .frame(width: window, alignment: .leading)
+                .clipped()
                 .background { sidebarBacking }
                 .contentShape(Rectangle())
                 .onTapGesture {}
@@ -669,7 +739,12 @@ struct SidebarShell: View {
                 .frame(width: width)
                 .frame(maxHeight: .infinity)
         case .flat, .frosted:
+            let inner: CGFloat = iconsOnly ? width : baseWidth
             sidebarContent
+                .frame(width: inner, alignment: .leading)
+                .animation(FoldMotion.iconSwap, value: iconsOnly)
+                .frame(width: width, alignment: .leading)
+                .clipped()
                 .background {
                     ZStack(alignment: .trailing) {
                         sidebarBacking
@@ -793,6 +868,8 @@ struct SplitContext {
     var leadingInset: CGFloat
     var topInset: CGFloat
     var bottomInset: CGFloat
+    /// Points the sidebar's drawn edge is ahead of the layout edge while a fold animates (0 at rest).
+    var slide: CGFloat
     /// Vertical points that add up to a full fold.
     var collapseDistance: CGFloat
     /// Bumped by the show-poster button; `PaneScroll` watches it and returns its scroll view to the top.
@@ -815,8 +892,13 @@ struct CollapsingSplit<Hero: View, Pane: View>: View {
     @Environment(\.pageActive) private var pageActive
     @Environment(\.feedCollapse) private var feedCollapse
     @Environment(\.sidebarInset) private var inset
+    @Environment(\.sidebarSlide) private var slide
+    @Environment(\.sidebarUnfoldedInset) private var unfoldedInset
     @State private var fallback = FeedCollapse()
     @State private var scrollTop = 0
+    /// The fold as drawn. It lags `fold` and animates; layout jumps to the target at once.
+    @State private var visual: CGFloat = 0
+    @State private var primed = false
 
     var body: some View {
         GeometryReader { geo in
@@ -825,35 +907,49 @@ struct CollapsingSplit<Hero: View, Pane: View>: View {
             let feedWidth: CGFloat = geo.size.width - (inset + heroFull)
             let tooNarrow: Bool = showsHero && feedWidth < 300
             let fold: CGFloat = tooNarrow ? 1 : (fc.folded ? 1 : 0)
-            let heroWidth: CGFloat = inset + heroFull * (1 - fold)
+            let drawn: CGFloat = primed ? visual : fold
+            let heroInset: CGFloat = inset > 0 ? unfoldedInset : 0
+            let paneX: CGFloat = showsHero ? inset + heroFull * (1 - fold) : 0
+            let paneDrawnX: CGFloat = showsHero ? max(inset + slide + heroFull * (1 - drawn), 0) : 0
+            let paneWidth: CGFloat = max(geo.size.width - paneX, 0)
+            let heroOpacity: CGFloat = min(max(1 - drawn * 1.3, 0), 1)
             let ctx = SplitContext(collapsed: fold >= 0.98 || !showsHero,
                                    fold: fold,
                                    leadingInset: inset,
                                    topInset: geo.safeAreaInsets.top,
                                    bottomInset: geo.safeAreaInsets.bottom,
+                                   slide: slide,
                                    collapseDistance: collapseDistance,
                                    scrollTop: scrollTop)
-            HStack(spacing: 0) {
+            ZStack(alignment: .topLeading) {
                 if showsHero {
                     hero()
-                        .frame(width: inset + heroFull, height: geo.size.height, alignment: .leading)
-                        .frame(width: heroWidth, height: geo.size.height, alignment: .leading)
+                        .environment(\.sidebarInset, heroInset)
+                        .frame(width: heroInset + heroFull, height: geo.size.height, alignment: .leading)
+                        .frame(width: paneDrawnX, height: geo.size.height, alignment: .leading)
                         .clipped()
-                        .opacity(min(max(1 - fold * 1.3, 0), 1))
+                        .opacity(heroOpacity)
                         .allowsHitTesting(fold <= 0.9)
                         .environment(\.pageActive, pageActive && !ctx.collapsed)
                 }
                 pane(ctx)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(width: paneWidth, height: geo.size.height)
                     .overlay(alignment: .topLeading) {
-                        if showsHero && fold > 0.5 && !tooNarrow {
-                            // Same line as the back button DetailView draws: max(top, 24) + 16 from the top.
-                            showHeroButton(fc, top: max(ctx.topInset, 24) + 16, leading: heroButtonLeadingExtra)
+                        ZStack {
+                            if showsHero && fold > 0.5 && !tooNarrow {
+                                // Same line as the back button DetailView draws: max(top, 24) + 16 from the top.
+                                showHeroButton(fc, top: max(ctx.topInset, 24) + 16, leading: heroButtonLeadingExtra)
+                            }
                         }
+                        .animation(FoldMotion.animation, value: fold)
                     }
                     .environment(\.feedCollapse, fc)
+                    .offset(x: paneDrawnX)
             }
-            .animation(.easeInOut(duration: 0.22), value: fold)
+            .onAppear { visual = fold; primed = true }
+            .onChange(of: fold) { _, new in
+                withAnimation(FoldMotion.animation) { visual = new }
+            }
             .sensoryFeedback(.selection, trigger: ctx.collapsed)
         }
     }
@@ -919,7 +1015,7 @@ private struct ReportsRowDrag: ViewModifier {
         if wide, let fc = feedCollapse {
             content
                 .onScrollGeometryChange(for: Int.self) { geo in
-                    FeedCollapse.bucket(max(geo.contentOffset.x + geo.contentInsets.leading, 0) / 360)
+                    FeedCollapse.bucket(max(geo.contentOffset.x + geo.contentInsets.leading, 0) / 480)
                 } action: { _, b in
                     fc.report(id, bucket: b)
                 }
@@ -1106,14 +1202,14 @@ struct WideHeroPanel: View {
             }
             .frame(width: panelW, height: artH)
             .offset(y: y)
+            .animation(FoldMotion.animation, value: y)
             .frame(width: panelW, height: panelH, alignment: .top)
             .clipped()
             scrim
         }
         .frame(width: panelW, height: panelH)
         .clipped()
-        .mask { rightFade }
-        .mask { bottomFade }
+        .mask { Rectangle().fill(rightFade).mask { Rectangle().fill(bottomFade) } }
     }
 
     private var scrim: some View {
@@ -1127,8 +1223,7 @@ struct WideHeroPanel: View {
         RoundedRectangle(cornerRadius: 0)
             .fill(Color.white.opacity(0.06))
             .frame(width: size.width, height: size.height)
-            .mask { rightFade }
-            .mask { bottomFade }
+            .mask { Rectangle().fill(rightFade).mask { Rectangle().fill(bottomFade) } }
             .allowsHitTesting(false)
     }
 

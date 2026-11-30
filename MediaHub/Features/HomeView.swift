@@ -364,6 +364,7 @@ struct HomeView: View {
             PaneScroll(ctx: ctx, refresh: refresh) {
                 LazyVStack(alignment: .leading, spacing: 28) { feedRows }
                     .padding(.leading, 14 + extraInset)
+                    .offset(x: extraInset > 0 ? ctx.slide : 0)
                     .animation(loadAnimation, value: heroDeps)
             }
         }

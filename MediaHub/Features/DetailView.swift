@@ -32,6 +32,8 @@ struct DetailView: View {
     @Environment(ShellNav.self) private var shellNav
     @Environment(\.wideLayout) private var wide
     @Environment(\.sidebarInset) private var sidebarInset
+    @Environment(\.sidebarSlide) private var sidebarSlide
+    @Environment(\.sidebarUnfoldedInset) private var sidebarUnfoldedInset
     @Environment(\.pageActive) private var pageActive
     @Environment(\.dismiss) private var dismiss
     @State private var detailFold = FeedCollapse()
@@ -244,6 +246,7 @@ struct DetailView: View {
             .overlay(alignment: .topLeading) {
                 backButton
                     .padding(.leading, 16 + sidebarInset)
+                    .offset(x: sidebarSlide)
                     .padding(.top, topInset + 16)
             }
             .zIndex(10)
@@ -290,6 +293,8 @@ struct DetailView: View {
             let compact: Bool = geo.size.height < 560
             let width: CGFloat = geo.size.width
             let height: CGFloat = geo.size.height
+            // The hero's environment override doesn't reach this view's own environment, so read the unfolded inset.
+            let textInset: CGFloat = sidebarInset > 0 ? sidebarUnfoldedInset : 0
             ZStack(alignment: .bottomLeading) {
                 ZStack(alignment: .bottom) {
                     RotatingArtwork(item: item, kind: .poster, size: 1000)
@@ -299,8 +304,7 @@ struct DetailView: View {
                 }
                 .frame(width: width, height: height)
                 .clipped()
-                .mask { posterRightFade }
-                .mask { posterBottomFade }
+                .mask { Rectangle().fill(posterRightFade).mask { Rectangle().fill(posterBottomFade) } }
                 VStack(alignment: .leading, spacing: 12) {
                     TitleArt(item: item, maxWidth: 300, maxHeight: compact ? 58 : 100, font: .archivo(.largeTitle, weight: .bold))
                     if !metaLine.isEmpty || networkText != nil { metaRow }
@@ -313,7 +317,7 @@ struct DetailView: View {
                     synopsis
                 }
                 .foregroundStyle(.white)
-                .padding(.leading, 30 + sidebarInset)
+                .padding(.leading, 30 + textInset)
                 .padding(.trailing, 60)
                 .padding(.bottom, 40)
             }
